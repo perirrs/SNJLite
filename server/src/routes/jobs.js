@@ -5,6 +5,23 @@ const { authenticate, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
+// GET /api/jobs/employer/mine  ← MUST be before /:id to avoid param conflict
+router.get('/employer/mine', authenticate, requireRole('employer'), async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT j.*,
+        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id)::int as application_count,
+        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id AND a.status = 'applied')::int as new_applications
+       FROM jobs j WHERE j.employer_id = $1 ORDER BY j.created_at DESC`,
+      [req.user.id]
+    );
+    res.json({ jobs: result.rows });
+  } catch (err) {
+    console.error('Get employer jobs error:', err);
+    res.status(500).json({ error: 'Failed to fetch your jobs' });
+  }
+});
+
 // GET /api/jobs - public job listings with filters
 router.get('/', async (req, res) => {
   const { search, module, job_type, experience_level, location, remote, page = 1, limit = 20 } = req.query;
@@ -54,7 +71,7 @@ router.get('/', async (req, res) => {
 
     const result = await db.query(
       `SELECT j.*, u.name as employer_name, u.company_name,
-        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as application_count
+        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id)::int as application_count
        FROM jobs j
        JOIN users u ON j.employer_id = u.id
        ${where}
@@ -78,7 +95,7 @@ router.get('/:id', async (req, res) => {
   try {
     const result = await db.query(
       `SELECT j.*, u.name as employer_name, u.company_name,
-        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as application_count
+        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id)::int as application_count
        FROM jobs j JOIN users u ON j.employer_id = u.id
        WHERE j.id = $1`,
       [req.params.id]
@@ -155,7 +172,7 @@ router.put('/:id', authenticate, requireRole('employer'), async (req, res) => {
        WHERE id=$13 AND employer_id=$14 RETURNING *`,
       [
         title, description, job_type, location, is_remote,
-        salary_min, salary_max, salary_currency || 'GBP', experience_level,
+        salary_min || null, salary_max || null, salary_currency || 'GBP', experience_level,
         modules || [], certifications_required || [], status || 'active',
         req.params.id, req.user.id,
       ]
@@ -179,23 +196,6 @@ router.delete('/:id', authenticate, requireRole('employer'), async (req, res) =>
   } catch (err) {
     console.error('Delete job error:', err);
     res.status(500).json({ error: 'Failed to delete job' });
-  }
-});
-
-// GET /api/jobs/employer/mine - employer's own jobs
-router.get('/employer/mine', authenticate, requireRole('employer'), async (req, res) => {
-  try {
-    const result = await db.query(
-      `SELECT j.*,
-        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as application_count,
-        (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id AND a.status = 'applied') as new_applications
-       FROM jobs j WHERE j.employer_id = $1 ORDER BY j.created_at DESC`,
-      [req.user.id]
-    );
-    res.json({ jobs: result.rows });
-  } catch (err) {
-    console.error('Get employer jobs error:', err);
-    res.status(500).json({ error: 'Failed to fetch your jobs' });
   }
 });
 
